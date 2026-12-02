@@ -3,7 +3,7 @@
 // Exit 0 only when every check passes.
 // SPDX-License-Identifier: MIT
 import { createGame, startRun, stepGame, doFlip, doDash, startWave } from '../game/src/world.js';
-import { createScoreState, scoreCatch, comboMultiplier, resetCombo } from '../game/src/scoring.js';
+import { createScoreState, scoreCatch, comboMultiplier, resetCombo, hasGreedDanger } from '../game/src/scoring.js';
 import { createRng, rngRange } from '../game/src/random.js';
 import { createPlayer, flipPolarity, tryDash } from '../game/src/player.js';
 import { createBoss, damageBoss } from '../game/src/boss.js';
@@ -94,9 +94,14 @@ function simCatch(colourMatch) {
   startRun(g);
   for (let i = 0; i < 3; i++) {
     g.player.invulnTimer = 0;
+    const livesBefore = g.player.lives;
     g.orbs = [{ kind: 'drifter', colour: 1 - g.player.polarity, x: g.player.x, y: g.player.y, vx: 0, vy: 0, r: 14, age: 0, state: 0, stateTimer: 1, orbitX: 0, orbitY: 0, orbitR: 60, nearMissed: false }];
     g.spawnedThisWave = 99;
-    stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
+    // A hit freezes the sim for a few steps (hit-stop); keep stepping until
+    // the hit lands instead of assuming one step is enough.
+    for (let s = 0; s < 12 && g.player.lives === livesBefore && g.phase === 'playing'; s++) {
+      stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
+    }
   }
   check('0 lives -> GAME OVER', g.phase === 'gameover', `phase ${g.phase}`);
 }
@@ -145,6 +150,61 @@ function scriptedRun(seed) {
   stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
   stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
   check('wave 10 clear -> VICTORY', g.phase === 'victory', `phase ${g.phase}`);
+}
+
+// ---------- v3: hit-stop, death reason, shards-left, greed, boost, sniper ----------
+{
+  // Hit-stop freezes the sim for a beat after a hit, then resumes.
+  const g = createGame(21, 'arcade');
+  startRun(g);
+  g.hitStop = 0.09;
+  const waveBefore = g.wave, scoreBefore = g.score.score;
+  stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
+  check('hit-stop freezes the sim for one step', g.wave === waveBefore && g.score.score === scoreBefore && g.hitStop < 0.09, `hitStop ${g.hitStop}`);
+  for (let i = 0; i < 10; i++) stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
+  check('hit-stop expires and the sim resumes', g.hitStop <= 0);
+}
+{
+  // A wrong-colour hit records a human-readable death reason.
+  const { g } = simCatch(false);
+  check('death reason recorded on wrong-colour hit', g.deathReason === 'TOUCHED THE WRONG COLOUR', `got "${g.deathReason}"`);
+}
+{
+  // Shards-left starts at the wave plan and drops when a shard is caught.
+  const g = createGame(31, 'arcade');
+  startRun(g);
+  check('shards-left starts at wave 1 plan (14)', g.shardsLeft === 14, `got ${g.shardsLeft}`);
+  g.orbs = [{ kind: 'drifter', colour: g.player.polarity, x: g.player.x, y: g.player.y, vx: 0, vy: 0, r: 14, age: 0, state: 0, stateTimer: 1, orbitX: 0, orbitY: 0, orbitR: 60, nearMissed: false }];
+  g.spawnedThisWave = 5;
+  stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
+  check('shards-left drops after a catch', g.shardsLeft === 9, `got ${g.shardsLeft}`);
+}
+{
+  // Greed window: an opposite orb within 90 px of a same-colour catch pays x2.
+  const orbs = [
+    { colour: 0, x: 100, y: 100 },
+    { colour: 1, x: 150, y: 100 },
+  ];
+  check('greed danger true when rust orb is near', hasGreedDanger(orbs, 100, 100, 0) === true);
+  check('greed danger false when the catch point is far from rust', hasGreedDanger(orbs, 500, 500, 1) === false);
+  const far = [{ colour: 0, x: 100, y: 100 }, { colour: 1, x: 600, y: 500 }];
+  check('greed danger false when no rust orb is near', hasGreedDanger(far, 100, 100, 0) === false);
+}
+{
+  // COMBO x2 boost doubles the multiplier and caps at x16, not x8.
+  const s = createScoreState();
+  for (let i = 0; i < 24; i++) scoreCatch(s, false, false);
+  check('combo x2 boost caps at x16', comboMultiplier(s, true) === 16, `mult ${comboMultiplier(s, true)}`);
+  check('combo without boost still caps at x8', comboMultiplier(s, false) === 8);
+}
+{
+  // A sniper whose timer expires fires a bullet toward the player.
+  const g = createGame(41, 'arcade');
+  startRun(g);
+  g.spawnedThisWave = 99;
+  g.orbs = [{ kind: 'sniper', colour: 1, x: 100, y: 100, vx: 0, vy: 0, r: 14, age: 0, state: 0, stateTimer: 0.01, orbitX: 100, orbitY: 100, orbitR: 60, nearMissed: false }];
+  stepGame(g, { move: { x: 0, y: 0 } }, 1 / 60);
+  check('sniper fires a bullet when its timer expires', g.orbs.some(o => o.kind === 'bullet'), `orbs: ${g.orbs.map(o => o.kind).join(',')}`);
 }
 
 // ---------- skilled bot ----------

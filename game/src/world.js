@@ -40,6 +40,8 @@ export function createGame(seed, mode) {
     messageTimer: 0,
     shake: 0,
     flash: 0,
+    hitStop: 0,            // freeze-frame seconds after a hit (feel, not a pause)
+    shardsLeft: 0,         // shards still to clear this wave (spawn queue + live)
     deathReason: '',
     newBest: false,
     bestScore: 0,
@@ -69,6 +71,7 @@ export function startWave(game, n) {
   game.spawnTimer = 0.6;
   game.wavePerfect = true;
   game.stats.flipsThisWave = 0;
+  game.shardsLeft = wavePlanFor(game).shards;
   game.banner = `WAVE ${n} — ${game.waveName}`;
   game.bannerTimer = 2.2;
   game.orbs = [];
@@ -130,6 +133,7 @@ export function doDash(game) {
 
 function bossDefeated(game) {
   const bonus = scoreBoss(game.score, game.bossIndex);
+  game.hitStop = 0.06; // freeze-frame on the kill so the explosion lands
   game.message = `${game.boss.name} DESTROYED — +${bonus}`;
   game.messageTimer = 2.5;
   game.events.push({ type: 'boss-down', name: game.boss.name, bonus });
@@ -175,13 +179,15 @@ function loseLife(game, reason) {
   game.flash = 0.35;
   if (hasShield(p)) {
     p.shieldTimer = 0;
+    game.hitStop = 0.05;
     game.message = 'SHIELD ABSORBED THE HIT';
     game.messageTimer = 1.6;
     game.events.push({ type: 'shield-block' });
     return;
   }
   p.lives--;
-  game.events.push({ type: 'hit', lives: p.lives });
+  game.hitStop = 0.09; // brief freeze-frame: the hit has weight
+  game.events.push({ type: 'hit', lives: p.lives, reason });
   if (p.lives <= 0) {
     game.phase = 'gameover';
     game.message = 'GAME OVER';
@@ -194,10 +200,21 @@ function loseLife(game, reason) {
   game.messageTimer = 1.4;
 }
 
+// Shards left to clear: everything still queued to spawn plus every live
+// shard (boss/sniper bullets excluded — they are shots, not shards).
+function updateShardsLeft(game) {
+  const plan = wavePlanFor(game);
+  const live = game.orbs.filter(o => o.kind !== 'bullet').length;
+  game.shardsLeft = Math.max(0, plan.shards - game.spawnedThisWave) + live;
+}
+
 // One fixed step (dt seconds). `input` = { move:{x,y}, flip, dash } —
 // flip/dash are edge-triggered booleans already consumed by the caller.
 export function stepGame(game, input, dt) {
   if (game.phase !== 'playing') return;
+  // Hit-stop: freeze the sim for a beat after an impact (rendering goes on,
+  // so the frame reads as a punch, not a stall).
+  if (game.hitStop > 0) { game.hitStop -= dt; return; }
   const p = game.player;
   const slow = p.slowTimer > 0 ? 0.5 : 1;
   const wdt = dt * slow;
@@ -328,6 +345,7 @@ export function stepGame(game, input, dt) {
     }
   }
   game.orbs = game.orbs.filter(o => !o.dead && !isOffArena(o));
+  updateShardsLeft(game);
 
   if (game.bannerTimer > 0) game.bannerTimer -= dt;
   if (game.messageTimer > 0) game.messageTimer -= dt;

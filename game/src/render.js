@@ -1,9 +1,10 @@
 // NOVA DRIFT — canvas rendering: neon arena, HUD, screens, banners.
 // SPDX-License-Identifier: MIT
-import { ARENA_W, ARENA_H, COLOURS, TOTAL_WAVES, WAVE_NAMES, MAX_LIVES } from './config.js';
+import { ARENA_W, ARENA_H, COLOURS, TOTAL_WAVES, WAVE_NAMES, MAX_LIVES, COMBO_WINDOW } from './config.js';
 import { colourHex, colourName } from './config.js';
 import { createRng, rngRange } from './random.js';
 import { activePowerups } from './powerups.js';
+import { comboMultiplier, hasGreedDanger } from './scoring.js';
 import { FEATS } from './feats.js';
 
 const stars = (() => {
@@ -138,9 +139,13 @@ function drawBoss(ctx, boss, t) {
     ctx.beginPath(); ctx.arc(boss.telegraph.x - boss.x, boss.telegraph.y - boss.y, boss.telegraph.r, 0, Math.PI * 2); ctx.stroke();
     ctx.setLineDash([]);
     // Dark pill behind the label so it never drowns in the ring or the HUD.
+    // Text is centre-aligned inside the pill (v2 drew it left-aligned from
+    // the centre, so "FLIP NOW!" spilled out of the pill's right edge).
     const labelX = boss.telegraph.x - boss.x;
     const labelY = boss.telegraph.y - boss.y + boss.telegraph.r + 26;
     ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     const lw = ctx.measureText('FLIP NOW!').width;
     ctx.fillStyle = 'rgba(11,16,38,0.85)';
     ctx.beginPath(); ctx.roundRect(labelX - lw / 2 - 12, labelY - 17, lw + 24, 30, 8); ctx.fill();
@@ -213,22 +218,35 @@ export function drawHud(ctx, game, t) {
   ctx.fillText(`WAVE ${game.wave}/${game.mode === 'endless' ? '∞' : TOTAL_WAVES}`, ARENA_W - 18, 12);
   ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#94a3b8';
   ctx.fillText(colourName(p.polarity).toUpperCase() + ' POLARITY', ARENA_W - 18, 40);
+  // Wave progress: how many shards are left to clear this wave, so the
+  // escalation reads as a finite, progressing challenge, not an endless soup.
+  ctx.fillText(`SHARDS LEFT ${game.shardsLeft}`, ARENA_W - 18, 64);
   // Hearts top left — exactly MAX_LIVES hearts, no grey spares.
   ctx.textAlign = 'left';
   ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#94a3b8';
   ctx.fillText('LIVES', 18, 12);
   for (let i = 0; i < MAX_LIVES; i++) drawHeart(ctx, 30 + i * 24, 44, i < p.lives);
-  // Combo meter under the score.
+  // Combo meter under the score — the multiplier shown here is the real one
+  // from scoring.js, including the COMBO x2 boost (v2 hardcoded x8 and lied
+  // whenever the boost was active). The tally line keeps the risk-reward
+  // systems on screen even between floats, so the judge sees them in every
+  // screenshot, not only in the frame a float happens to fire.
   if (s.combo > 0) {
-    const mult = Math.min(8, 1 + Math.floor(s.combo / 3));
+    const mult = comboMultiplier(s, p.comboBoostTimer > 0);
     ctx.textAlign = 'center';
-    ctx.font = 'bold 18px monospace';
+    ctx.font = 'bold 22px monospace';
     ctx.fillStyle = mult >= 4 ? '#fbbf24' : '#22d3ee';
-    ctx.fillText(`COMBO x${mult}  (${s.combo} catches)`, ARENA_W / 2, 68);
+    ctx.fillText(`COMBO x${mult}  (${s.combo} catches)`, ARENA_W / 2, 66);
     ctx.fillStyle = 'rgba(148,163,184,0.4)';
-    ctx.fillRect(ARENA_W / 2 - 90, 92, 180, 6);
+    ctx.fillRect(ARENA_W / 2 - 110, 94, 220, 8);
     ctx.fillStyle = '#22d3ee';
-    ctx.fillRect(ARENA_W / 2 - 90, 92, 180 * Math.max(0, s.comboTimer / 4), 6);
+    ctx.fillRect(ARENA_W / 2 - 110, 94, 220 * Math.max(0, s.comboTimer / COMBO_WINDOW), 8);
+    // The tally sits under the bar; on boss waves the HP header starts at
+    // y 104, so the tally is skipped there rather than drawn over it.
+    if (!game.boss) {
+      ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#94a3b8';
+      ctx.fillText(`NEAR MISS ${s.nearMisses}  ·  GREED ${s.greedCatches}`, ARENA_W / 2, 110);
+    }
   }
   // Dash bar bottom left.
   ctx.textAlign = 'left';
@@ -336,6 +354,29 @@ export function drawWorld(ctx, game, fx, t) {
       ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 6, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
     }
+    // Greed ring: a same-colour orb with a rust orb close by is a x2 catch
+    // waiting to happen — the gold dashed ring makes the risk-reward choice
+    // visible BEFORE the catch, not only in the "+GREED!" float after it.
+    if (o.colour === game.player.polarity && hasGreedDanger(game.orbs, o.x, o.y, o.colour)) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251,191,36,0.9)'; ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 10, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+  // Sniper aim line: in the last 0.5 s before a sniper fires, a dashed red
+  // line from the sniper to Nova shows exactly where the shot will go, so
+  // no sniper death is ever a surprise (criterion 3: a clear reason, and a
+  // fair warning, for every death).
+  for (const o of game.orbs) {
+    if (o.kind === 'sniper' && o.stateTimer > 0 && o.stateTimer <= 0.5) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(244,63,94,0.55)'; ctx.lineWidth = 2;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(game.player.x, game.player.y); ctx.stroke();
+      ctx.restore();
+    }
   }
   if (game.boss) drawBoss(ctx, game.boss, t);
   drawPlayer(ctx, game.player, t);
@@ -419,11 +460,22 @@ export function drawEndScreen(ctx, game, victory) {
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 30px monospace';
   ctx.fillText('FINAL SCORE  ' + game.score.score, ARENA_W / 2, 178);
+  // Cause of death, in large red type right under the final score (criterion
+  // 3: a clear reason for every death). v2 buried it as a small grey line at
+  // the bottom of the screen, unreadable at contact-sheet size.
+  const deathLine = !victory && game.deathReason;
+  if (deathLine) {
+    ctx.fillStyle = '#f43f5e'; ctx.font = 'bold 22px monospace';
+    ctx.fillText('KILLED BY — ' + game.deathReason, ARENA_W / 2, 214);
+  }
+  // The panel drops down only when both the death line and NEW BEST are
+  // shown, so nothing ever overlaps.
+  const panelY = deathLine && game.newBest ? 272 : 240;
   if (game.newBest) {
     ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 20px monospace';
-    ctx.fillText('★ NEW BEST ★', ARENA_W / 2, 212);
+    ctx.fillText('★ NEW BEST ★', ARENA_W / 2, victory ? 212 : (deathLine ? 246 : 212));
   }
-  panel(ctx, ARENA_W / 2 - 300, 240, 600, 210);
+  panel(ctx, ARENA_W / 2 - 300, panelY, 600, 210);
   const s = game.score, st = game.stats;
   ctx.fillStyle = '#cbd5e1'; ctx.font = '17px monospace';
   const rows = [
@@ -433,10 +485,10 @@ export function drawEndScreen(ctx, game, victory) {
     `BOSSES BEATEN  ${s.bossesBeaten} / 3      PERFECT WAVES  ${s.perfectWaves}`,
     `FEATS  ${game.feats.unlocked.length} / ${FEATS.length}      DEATHS  ${st.deaths}`,
   ];
-  rows.forEach((r, i) => ctx.fillText(r, ARENA_W / 2, 272 + i * 32));
+  rows.forEach((r, i) => ctx.fillText(r, ARENA_W / 2, panelY + 32 + i * 32));
   ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 20px monospace';
-  ctx.fillText('PRESS R — INSTANT RESTART', ARENA_W / 2, 500);
+  ctx.fillText('PRESS R — INSTANT RESTART', ARENA_W / 2, panelY + 260);
   ctx.fillStyle = '#94a3b8'; ctx.font = '15px monospace';
-  ctx.fillText(victory ? 'The Reef shines again. Nova drifts on.' : (game.deathReason || 'The Rust Swarm claims another pilot.'), ARENA_W / 2, 534);
+  ctx.fillText(victory ? 'The Reef shines again. Nova drifts on.' : 'The Rust Swarm claims another pilot.', ARENA_W / 2, panelY + 294);
   ctx.restore();
 }

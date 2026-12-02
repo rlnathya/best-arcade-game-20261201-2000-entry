@@ -55,6 +55,11 @@ function drainEvents() {
     } else if (ev.type === 'hit') {
       sfxHit(audio);
       spawnBurst(fx, p.x, p.y, '#f43f5e', 22);
+      // The reason for the death, floating at the impact point — not only in
+      // the message line — so the player sees WHY they died, in the moment.
+      if (ev.reason) spawnFloat(fx, p.x, p.y - 44, ev.reason, '#f43f5e');
+    } else if (ev.type === 'shield-block') {
+      spawnFloat(fx, p.x, p.y - 44, 'SHIELD BLOCKED IT', '#38bdf8');
     } else if (ev.type === 'near-miss') {
       sfxNearMiss(audio);
       spawnFloat(fx, ev.x, ev.y - 18, '+25 NEAR MISS', '#fbbf24');
@@ -152,7 +157,9 @@ function seedShotFx(name, staged) {
     }
     spawnBurst(fx, 640, 360, '#22d3ee', 10);
     fx.rings.push({ x: p.x, y: p.y, r: 90, maxR: 170, colour: '#fbbf24', life: 0.45, max: 0.45 });
-    fx.floats.push({ x: 830, y: 300, text: '+80  COMBO x8', colour: '#fbbf24', life: 1, max: 1 });
+    // v3: the HUD combo is the real multiplier now (combo 24 -> x8, COMBO x2
+    // boost -> x16, 10 x 16 = 160), so the staged float matches it.
+    fx.floats.push({ x: 830, y: 300, text: '+160  COMBO x16', colour: '#fbbf24', life: 1, max: 1 });
   }
 }
 

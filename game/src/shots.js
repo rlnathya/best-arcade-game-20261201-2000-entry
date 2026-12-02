@@ -20,7 +20,7 @@ function placeOrbs(game, specs) {
     game.orbs.push({
       kind: s.kind || 'drifter', colour: s.colour,
       x: s.x, y: s.y, vx: s.vx || 0, vy: s.vy || 0, r: s.r || 14,
-      age: 0.4, state: 0, stateTimer: 1, orbitX: s.x, orbitY: s.y, orbitR: 70,
+      age: 0.4, state: 0, stateTimer: s.stateTimer ?? 1, orbitX: s.x, orbitY: s.y, orbitR: 70,
       nearMissed: false, split: false,
     });
   }
@@ -66,6 +66,10 @@ export function stageArena() {
   game.powerupDrops = [spawnPowerup(game.rng, 880, 610)];
   game.player.magnetTimer = 0;
   game.bannerTimer = 2.0;
+  // v3: shards-left HUD reads 12 (wave 4 has 24 shards; the frame is mid-wave).
+  // The greed ring shows around the cyan orb at (700,408) — a magenta orb
+  // sits 76 px away, inside the greed window.
+  game.shardsLeft = 12;
   return game;
 }
 
@@ -109,6 +113,8 @@ export function stageBoss() {
   ]);
   game.banner = 'WAVE 3 — RUSTKING AWAKENS';
   game.bannerTimer = 0; // keep the banner off: the telegraph label needs the space
+  // v3: shards-left HUD reads 8 (wave 3 has 12 shards; the frame is mid-wave).
+  game.shardsLeft = 8;
   return game;
 }
 
@@ -148,15 +154,19 @@ export function stagePowerup() {
   placeOrbs(game, [
     ...spiral,
     // Magenta threats at the edges, closing in while the magnet runs.
+    // v3: the (220,200) threat is a sniper 0.35 s from firing, so its dashed
+    // red aim line to Nova is visible in the frame — the new telegraph.
     { colour: 1, x: 950, y: 200, vx: -50, vy: 50, kind: 'chaser' },
     { colour: 1, x: 330, y: 580, vx: 60, vy: -40, kind: 'spinner' },
     { colour: 1, x: 1080, y: 560, vx: -60, vy: -30, kind: 'drifter' },
-    { colour: 1, x: 220, y: 200, vx: 40, vy: 40, kind: 'splitter', r: 22 },
+    { colour: 1, x: 220, y: 200, vx: 0, vy: 0, kind: 'sniper', r: 14, stateTimer: 0.35 },
     { colour: 0, x: 1120, y: 380, vx: -60, vy: 10 },
     { colour: 0, x: 160, y: 480, vx: 50, vy: -20 },
   ]);
   game.powerupDrops = [spawnPowerup(game.rng, 820, 520)];
   game.bannerTimer = 0;
+  // v3: shards-left HUD reads 10 (wave 5 has 26 shards; the frame is mid-wave).
+  game.shardsLeft = 10;
   return game;
 }
 
