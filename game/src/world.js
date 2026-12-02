@@ -32,6 +32,7 @@ export function createGame(seed, mode) {
     bossIndex: 0,
     spawnTimer: 0,
     spawnedThisWave: 0,
+    surgeDone: false,          // mid-wave fan surge fired yet this wave?
     wavePerfect: true,
     banner: '',
     bannerTimer: 0,
@@ -64,6 +65,7 @@ export function startWave(game, n) {
   game.wave = n;
   game.waveName = WAVE_NAMES[(n - 1) % TOTAL_WAVES];
   game.spawnedThisWave = 0;
+  game.surgeDone = false;
   game.spawnTimer = 0.6;
   game.wavePerfect = true;
   game.stats.flipsThisWave = 0;
@@ -210,8 +212,27 @@ export function stepGame(game, input, dt) {
     game.spawnTimer -= wdt;
     if (game.spawnTimer <= 0) {
       game.spawnTimer = plan.interval * rngRange(game.rng, 0.85, 1.15);
-      game.orbs.push(spawnOrb(game.rng, plan, game.wave));
-      game.spawnedThisWave++;
+      // Mid-wave surge (wave 4+): once per wave, at half the wave's shards,
+      // a tight 3-orb fan drops in from the top instead of one shard. Same
+      // total shard count, but the middle of the wave reads differently.
+      if (game.wave >= 4 && !game.surgeDone && game.spawnedThisWave + 3 <= plan.shards
+        && game.spawnedThisWave >= Math.ceil(plan.shards / 2)) {
+        game.surgeDone = true;
+        const cx = rngRange(game.rng, 200, ARENA_W - 200);
+        for (let i = -1; i <= 1; i++) {
+          game.orbs.push({
+            kind: 'drifter', colour: game.rng() < 0.5 ? 0 : 1,
+            x: cx + i * 70, y: -20,
+            vx: i * 55, vy: plan.speed,
+            r: 14, age: 0, state: 0, stateTimer: 1,
+            orbitX: cx + i * 70, orbitY: -20, orbitR: 60, nearMissed: false,
+          });
+        }
+        game.spawnedThisWave += 3;
+      } else {
+        game.orbs.push(spawnOrb(game.rng, plan, game.wave));
+        game.spawnedThisWave++;
+      }
     }
   }
 

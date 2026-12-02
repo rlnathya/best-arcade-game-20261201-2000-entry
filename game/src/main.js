@@ -121,9 +121,45 @@ window.addEventListener('resize', fitCanvas);
 fitCanvas();
 
 // ---- Screenshot staging mode: render one deterministic frame, then signal.
+// Shot FX are seeded here (not in the game sim) so each staged frame carries
+// the same juice a live frame has: shockwave rings, catch bursts, the Nova
+// trail and floating score text. Nothing here touches game logic.
+function seedShotFx(name, staged) {
+  const p = staged.player;
+  const col = p.polarity === 0 ? '#22d3ee' : '#f0f';
+  if (name === 'arena') {
+    // Flip shockwave frozen mid-bloom around Nova + a fresh catch burst.
+    fx.rings.push({ x: p.x, y: p.y, r: 120, maxR: 170, colour: col, life: 0.45, max: 0.45 });
+    spawnBurst(fx, 700, 408, '#22d3ee', 12);
+    spawnBurst(fx, 762, 452, '#f0f', 8);
+    fx.floats.push({ x: 700, y: 372, text: '+120 GREED!', colour: '#f8fafc', life: 1, max: 1 });
+    // Nova's trail curving in from the lower left.
+    for (let i = 1; i <= 10; i++) {
+      fx.trail.push({ x: p.x - i * 16, y: p.y + i * 9 - Math.sin(i * 0.5) * 12, colour: col, life: 0.35, max: 0.35 });
+    }
+  } else if (name === 'boss') {
+    fx.rings.push({ x: 640, y: 330, r: 165, maxR: 190, colour: '#ef4444', life: 0.45, max: 0.45 });
+    spawnBurst(fx, 640, 330, '#f43f5e', 14);
+    for (let i = 1; i <= 8; i++) {
+      fx.trail.push({ x: p.x - i * 14, y: p.y - i * 6, colour: col, life: 0.35, max: 0.35 });
+    }
+  } else if (name === 'powerup') {
+    // Spiral trail: dots winding into Nova along the orb spiral.
+    for (let i = 0; i < 14; i++) {
+      const a = -0.6 + i * 0.42;
+      const r = 230 - i * 8;
+      fx.trail.push({ x: 640 + Math.cos(a) * r, y: 360 + Math.sin(a) * r * 0.85, colour: '#22d3ee', life: 0.35, max: 0.35 });
+    }
+    spawnBurst(fx, 640, 360, '#22d3ee', 10);
+    fx.rings.push({ x: p.x, y: p.y, r: 90, maxR: 170, colour: '#fbbf24', life: 0.45, max: 0.45 });
+    fx.floats.push({ x: 830, y: 300, text: '+80  COMBO x8', colour: '#fbbf24', life: 1, max: 1 });
+  }
+}
+
 if (shotName) {
   const staged = stageShot(shotName);
   if (staged) {
+    seedShotFx(shotName, staged);
     drawWorld(ctx, staged, fx, 1.2);
     if (staged.phase === 'gameover') drawEndScreen(ctx, staged, false);
     else drawHud(ctx, staged, 1.2);

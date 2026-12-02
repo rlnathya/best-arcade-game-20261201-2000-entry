@@ -1,6 +1,6 @@
 // NOVA DRIFT — canvas rendering: neon arena, HUD, screens, banners.
 // SPDX-License-Identifier: MIT
-import { ARENA_W, ARENA_H, COLOURS, TOTAL_WAVES, WAVE_NAMES } from './config.js';
+import { ARENA_W, ARENA_H, COLOURS, TOTAL_WAVES, WAVE_NAMES, MAX_LIVES } from './config.js';
 import { colourHex, colourName } from './config.js';
 import { createRng, rngRange } from './random.js';
 import { activePowerups } from './powerups.js';
@@ -9,8 +9,8 @@ import { FEATS } from './feats.js';
 const stars = (() => {
   const rng = createRng(987654);
   const list = [];
-  for (let i = 0; i < 170; i++) {
-    list.push({ x: rngRange(rng, 0, ARENA_W), y: rngRange(rng, 0, ARENA_H), r: rngRange(rng, 0.6, 2.2), tw: rngRange(rng, 0, Math.PI * 2), layer: rng() < 0.5 ? 1 : 2 });
+  for (let i = 0; i < 260; i++) {
+    list.push({ x: rngRange(rng, 0, ARENA_W), y: rngRange(rng, 0, ARENA_H), r: rngRange(rng, 0.6, 2.6), tw: rngRange(rng, 0, Math.PI * 2), layer: rng() < 0.5 ? 1 : 2 });
   }
   return list;
 })();
@@ -33,9 +33,9 @@ function drawBackground(ctx, t, shakeX, shakeY) {
   const g = ctx.createLinearGradient(0, 0, 0, ARENA_H);
   g.addColorStop(0, '#0b1026'); g.addColorStop(0.55, '#131a3d'); g.addColorStop(1, '#1a0f33');
   ctx.fillStyle = g; ctx.fillRect(-20, -20, ARENA_W + 40, ARENA_H + 40);
-  // Nebula blobs.
-  ctx.globalAlpha = 0.16;
-  for (const [nx, ny, nr, col] of [[300, 180, 260, '#7c3aed'], [980, 520, 300, '#0ea5e9'], [1050, 130, 200, '#d946ef']]) {
+  // Nebula blobs — five, brighter, so no wide stretch of arena stays empty dark.
+  ctx.globalAlpha = 0.22;
+  for (const [nx, ny, nr, col] of [[300, 180, 280, '#7c3aed'], [980, 520, 320, '#0ea5e9'], [1050, 130, 220, '#d946ef'], [180, 560, 240, '#2563eb'], [640, 640, 260, '#9333ea']]) {
     const rg = ctx.createRadialGradient(nx, ny, 10, nx, ny, nr);
     rg.addColorStop(0, col); rg.addColorStop(1, 'transparent');
     ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(nx, ny, nr, 0, Math.PI * 2); ctx.fill();
@@ -59,6 +59,22 @@ function drawBackground(ctx, t, shakeX, shakeY) {
 function drawOrb(ctx, o, t) {
   const col = o.colour === 'gold' ? COLOURS.gold : colourHex(o.colour);
   ctx.save();
+  // Curved motion trail: fading dots behind the orb, bowed sideways so the
+  // path reads as a curve, not a straight streak.
+  const speed = Math.hypot(o.vx, o.vy);
+  if (speed > 30) {
+    const nx = -o.vy / speed, ny = o.vx / speed;
+    for (let k = 1; k <= 3; k++) {
+      const back = k * 0.09;
+      const bow = Math.sin(k * 1.1) * 7;
+      ctx.globalAlpha = 0.5 - k * 0.13;
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(o.x - o.vx * back + nx * bow, o.y - o.vy * back + ny * bow, Math.max(2, o.r * (0.55 - k * 0.1)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
   ctx.shadowColor = col; ctx.shadowBlur = 16;
   ctx.fillStyle = col;
   ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
@@ -83,6 +99,14 @@ function drawOrb(ctx, o, t) {
 function drawBoss(ctx, boss, t) {
   ctx.save();
   ctx.translate(boss.x, boss.y);
+  // Halo: a wide faint rust glow so the boss owns its patch of arena.
+  const halo = ctx.createRadialGradient(0, 0, boss.r * 0.4, 0, 0, boss.r * 2.1);
+  halo.addColorStop(0, 'rgba(244,63,94,0.30)');
+  halo.addColorStop(1, 'rgba(244,63,94,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath(); ctx.arc(0, 0, boss.r * 2.1, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(244,63,94,0.55)'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, boss.r + 12 + Math.sin(t * 4) * 2, 0, Math.PI * 2); ctx.stroke();
   ctx.shadowColor = '#f43f5e'; ctx.shadowBlur = 30;
   ctx.fillStyle = '#7f1d2e';
   ctx.beginPath();
@@ -96,18 +120,33 @@ function drawBoss(ctx, boss, t) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#f43f5e';
   ctx.beginPath(); ctx.arc(0, 0, boss.r * 0.45, 0, Math.PI * 2); ctx.fill();
+  // Angry face, drawn as vector shapes: the skull glyph (U+2620) renders as
+  // tofu in headless Chrome's monospace font, so it is drawn, not typed.
   ctx.fillStyle = '#fff';
-  ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('☠', 0, 1);
+  const eyeY = -boss.r * 0.08, eyeDX = boss.r * 0.17, eyeR = boss.r * 0.085;
+  ctx.beginPath(); ctx.arc(-eyeDX, eyeY, eyeR, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(eyeDX, eyeY, eyeR, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#7f1d2e';
+  ctx.beginPath(); ctx.arc(-eyeDX, eyeY, eyeR * 0.45, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(eyeDX, eyeY, eyeR * 0.45, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, boss.r * 0.06);
+  ctx.beginPath(); ctx.moveTo(-boss.r * 0.16, boss.r * 0.2); ctx.lineTo(boss.r * 0.16, boss.r * 0.2); ctx.stroke();
   // Telegraph ring.
   if (boss.telegraph) {
     ctx.strokeStyle = 'rgba(239,68,68,0.9)'; ctx.lineWidth = 4;
     ctx.setLineDash([10, 8]);
     ctx.beginPath(); ctx.arc(boss.telegraph.x - boss.x, boss.telegraph.y - boss.y, boss.telegraph.r, 0, Math.PI * 2); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#ef4444';
+    // Dark pill behind the label so it never drowns in the ring or the HUD.
+    const labelX = boss.telegraph.x - boss.x;
+    const labelY = boss.telegraph.y - boss.y + boss.telegraph.r + 26;
     ctx.font = 'bold 20px monospace';
-    ctx.fillText('FLIP NOW!', boss.telegraph.x - boss.x, boss.telegraph.y - boss.y + boss.telegraph.r + 26);
+    const lw = ctx.measureText('FLIP NOW!').width;
+    ctx.fillStyle = 'rgba(11,16,38,0.85)';
+    ctx.beginPath(); ctx.roundRect(labelX - lw / 2 - 12, labelY - 17, lw + 24, 30, 8); ctx.fill();
+    ctx.strokeStyle = 'rgba(239,68,68,0.8)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#ef4444';
+    ctx.fillText('FLIP NOW!', labelX, labelY);
   }
   ctx.restore();
 }
@@ -117,17 +156,26 @@ function drawPlayer(ctx, p, t) {
   ctx.translate(p.x, p.y);
   if (p.invulnTimer > 0 && Math.floor(t * 12) % 2 === 0) ctx.globalAlpha = 0.45;
   const col = colourHex(p.polarity);
+  // Engine glow: a pulsing flame behind the ship so Nova reads at small size.
+  ctx.save();
+  ctx.rotate(p.angle);
+  ctx.globalAlpha = 0.55 + 0.3 * Math.sin(t * 9);
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(-16, -7); ctx.lineTo(-30 - Math.sin(t * 9) * 4, 0); ctx.lineTo(-16, 7);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
   ctx.shadowColor = col; ctx.shadowBlur = 22;
   ctx.rotate(p.angle);
   ctx.fillStyle = col;
   ctx.beginPath();
-  ctx.moveTo(22, 0); ctx.lineTo(-14, -13); ctx.lineTo(-7, 0); ctx.lineTo(-14, 13);
+  ctx.moveTo(29, 0); ctx.lineTo(-18, -17); ctx.lineTo(-9, 0); ctx.lineTo(-18, 17);
   ctx.closePath(); ctx.fill();
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#0b1026';
-  ctx.beginPath(); ctx.arc(2, 0, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(3, 0, 8, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  drawPolarityRing(ctx, p.x, p.y, p.radius + 2, p.polarity, t);
+  drawPolarityRing(ctx, p.x, p.y, p.radius + 4, p.polarity, t);
   if (p.shieldTimer > 0) {
     ctx.save();
     ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3; ctx.globalAlpha = 0.8;
@@ -165,11 +213,11 @@ export function drawHud(ctx, game, t) {
   ctx.fillText(`WAVE ${game.wave}/${game.mode === 'endless' ? '∞' : TOTAL_WAVES}`, ARENA_W - 18, 12);
   ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#94a3b8';
   ctx.fillText(colourName(p.polarity).toUpperCase() + ' POLARITY', ARENA_W - 18, 40);
-  // Hearts top left.
+  // Hearts top left — exactly MAX_LIVES hearts, no grey spares.
   ctx.textAlign = 'left';
   ctx.font = 'bold 13px monospace'; ctx.fillStyle = '#94a3b8';
   ctx.fillText('LIVES', 18, 12);
-  for (let i = 0; i < 5; i++) drawHeart(ctx, 30 + i * 24, 44, i < p.lives);
+  for (let i = 0; i < MAX_LIVES; i++) drawHeart(ctx, 30 + i * 24, 44, i < p.lives);
   // Combo meter under the score.
   if (s.combo > 0) {
     const mult = Math.min(8, 1 + Math.floor(s.combo / 3));
@@ -203,9 +251,11 @@ export function drawHud(ctx, game, t) {
     ctx.font = 'bold 12px monospace'; ctx.fillStyle = 'rgba(148,163,184,0.6)';
     ctx.fillText('NO POWER-UP — catch gold orbs', ARENA_W - 18, ARENA_H - 30);
   }
-  // Boss HP bar.
+  // Boss HP bar — dark header strip behind name + bar so it reads at any size.
   if (game.boss) {
     const b = game.boss;
+    ctx.fillStyle = 'rgba(11,16,38,0.72)';
+    ctx.beginPath(); ctx.roundRect(ARENA_W / 2 - 180, 104, 360, 50, 10); ctx.fill();
     ctx.textAlign = 'center';
     ctx.font = 'bold 16px monospace'; ctx.fillStyle = '#f43f5e';
     ctx.fillText(b.name, ARENA_W / 2, 112);
@@ -216,11 +266,16 @@ export function drawHud(ctx, game, t) {
     ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1;
     ctx.strokeRect(ARENA_W / 2 - 160, 134, 320, 12);
   }
-  // Wave banner.
+  // Wave banner — dark pill behind the text so no sprite can ever sit on
+  // the letters (v1 cover had orbs covering "WAVE" and "THICKENS").
   if (game.bannerTimer > 0) {
     ctx.globalAlpha = Math.min(1, game.bannerTimer);
     ctx.textAlign = 'center';
     ctx.font = 'bold 40px monospace';
+    const bw = ctx.measureText(game.banner).width;
+    ctx.fillStyle = 'rgba(11,16,38,0.82)';
+    ctx.beginPath(); ctx.roundRect(ARENA_W / 2 - bw / 2 - 28, ARENA_H / 2 - 100, bw + 56, 92, 14); ctx.fill();
+    ctx.strokeStyle = 'rgba(34,211,238,0.65)'; ctx.lineWidth = 2; ctx.stroke();
     ctx.fillStyle = '#f8fafc';
     ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 18;
     ctx.fillText(game.banner, ARENA_W / 2, ARENA_H / 2 - 90);
@@ -271,7 +326,17 @@ export function drawWorld(ctx, game, fx, t) {
     ctx.fillText(d.label, d.x, d.y + d.r + 12);
     ctx.restore();
   }
-  for (const o of game.orbs) drawOrb(ctx, o, t);
+  for (const o of game.orbs) {
+    drawOrb(ctx, o, t);
+    // Threat ring: opposite-colour orbs (the danger) carry a thin white ring
+    // so the nearest threat reads instantly even at contact-sheet size.
+    if (o.colour !== game.player.polarity) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
   if (game.boss) drawBoss(ctx, game.boss, t);
   drawPlayer(ctx, game.player, t);
   // Particles.
